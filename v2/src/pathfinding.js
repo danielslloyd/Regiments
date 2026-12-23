@@ -175,6 +175,18 @@ function reconstruct(cameFrom, end, grid) {
     return out.map(c => ({ x: (c % GRID_W) * CELL + CELL / 2, y: ((c / GRID_W) | 0) * CELL + CELL / 2 }));
 }
 
+// Can a unit of this radius go straight from one world point to another?
+export function straightClear(map, radius, from, to) {
+    const cell = p => clampY(Math.round(p.y / CELL)) * GRID_W + clampX(Math.round(p.x / CELL));
+    return losClear(getReachGrid(map, radius), cell(from), cell(to));
+}
+
+export function isPassable(map, radius, wx, wy) {
+    const gx = Math.round(wx / CELL), gy = Math.round(wy / CELL);
+    if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return false;
+    return getReachGrid(map, radius)[gy * GRID_W + gx] === 1;
+}
+
 function losClear(grid, a, b) {
     let x0 = a % GRID_W, y0 = (a / GRID_W) | 0;
     const x1 = b % GRID_W, y1 = (b / GRID_W) | 0;

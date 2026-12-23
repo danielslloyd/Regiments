@@ -1,7 +1,7 @@
 // Editor mode: terrain brushes, stream sources, and unit placement.
 
 import { generateMap, applyBrush, addSource, moveSource, isWaterAt, CELL } from './terrain.js';
-import { Company } from './units.js';
+import { Company, nextNumber } from './units.js';
 
 const MIN_UNIT_SPACING = 24;
 
@@ -76,7 +76,8 @@ export class Editor {
                 return;
             }
         }
-        this.app.companies.push(new Company(this.unitSide, this.unitType, wx, wy));
+        this.app.companies.push(new Company(this.unitSide, this.unitType, wx, wy,
+            nextNumber(this.app.companies, this.unitSide, this.unitType)));
     }
 
     eraseUnitAt(wx, wy) {

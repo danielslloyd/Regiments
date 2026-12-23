@@ -2,7 +2,8 @@
 
 import { generateMap, serializeMap, deserializeMap, WORLD_W, WORLD_H } from './terrain.js';
 import { TerrainRenderer } from './renderer.js';
-import { Company } from './units.js';
+import { createCompanies, companySpec } from './units.js';
+import { drawUnit, drawUnitBadge } from './unitview.js';
 import { Editor } from './editor.js';
 import { Game } from './game.js';
 
@@ -60,11 +61,11 @@ class App {
     setMode(mode) {
         if (mode === this.mode) return;
         if (mode === 'play') {
-            this.scenarioSnapshot = this.companies.map(c => ({ side: c.side, type: c.type, x: c.x, y: c.y }));
-            this.companies = this.scenarioSnapshot.map(s => new Company(s.side, s.type, s.x, s.y));
+            this.scenarioSnapshot = this.companies.map(companySpec);
+            this.companies = createCompanies(this.scenarioSnapshot);
             this.game.reset();
         } else if (this.scenarioSnapshot) {
-            this.companies = this.scenarioSnapshot.map(s => new Company(s.side, s.type, s.x, s.y));
+            this.companies = createCompanies(this.scenarioSnapshot);
         }
         this.mode = mode;
         document.getElementById('tab-editor').classList.toggle('active', mode === 'editor');
@@ -108,7 +109,7 @@ class App {
         document.getElementById('btn-save').addEventListener('click', () => {
             const data = {
                 map: serializeMap(this.map),
-                units: this.companies.map(c => ({ side: c.side, type: c.type, x: c.x, y: c.y }))
+                units: this.companies.map(companySpec)
             };
             localStorage.setItem(SAVE_KEY, JSON.stringify(data));
             this.flashStatus('Level saved.');
@@ -119,7 +120,7 @@ class App {
             try {
                 const data = JSON.parse(raw);
                 this.map = deserializeMap(data.map);
-                this.companies = data.units.map(u => new Company(u.side, u.type, u.x, u.y));
+                this.companies = createCompanies(data.units);
                 this.terrainRenderer.invalidate();
                 this.flashStatus('Level loaded.');
             } catch (err) {
@@ -139,7 +140,7 @@ class App {
         });
         document.getElementById('btn-restart').addEventListener('click', () => {
             if (this.scenarioSnapshot) {
-                this.companies = this.scenarioSnapshot.map(s => new Company(s.side, s.type, s.x, s.y));
+                this.companies = createCompanies(this.scenarioSnapshot);
                 this.game.reset();
             }
         });
@@ -152,6 +153,15 @@ class App {
             this.game.ai.difficulty = e.target.value;
         });
 
+        document.querySelectorAll('[data-select]').forEach(btn => {
+            btn.addEventListener('click', () => this.game.setSelectShape(btn.dataset.select));
+        });
+
+        // Shift straightens a line even if the mouse isn't moving.
+        for (const type of ['keydown', 'keyup']) {
+            window.addEventListener(type, e => { if (e.key === 'Shift') this.game.setShift(type === 'keydown'); });
+        }
+
         // Keyboard shortcuts (play mode only; ignore while typing in a field)
         window.addEventListener('keydown', e => {
             if (this.mode !== 'play') return;
@@ -161,10 +171,9 @@ class App {
                 case 'h': this.game.setCommandMode('holdline'); break;
                 case 'd': this.game.orderDigIn(); break;
                 case 's': this.game.orderStop(); break;
+                case 'f': this.game.setSelectShape(this.game.selectShape === 'rect' ? 'lasso' : 'rect'); break;
                 case 'escape':
-                    this.game.commandMode = 'select';
-                    this.game.lineStart = this.game.lineEnd = null;
-                    this.game.updateCommandButtons();
+                    this.game.cancel();
                     break;
             }
         });
@@ -219,7 +228,11 @@ class App {
             }
             const { x, y } = this.worldCoords(e);
             if (this.mode === 'editor') this.editor.onPointerDown(x, y, e.button);
-            else this.game.onPointerDown(x, y, e.button, e.shiftKey);
+            else {
+                // Keep receiving the drag if it strays off the map.
+                this.canvas.setPointerCapture(e.pointerId);
+                this.game.onPointerDown(x, y, e.button, e.shiftKey);
+            }
         });
 
         this.canvas.addEventListener('pointermove', e => {
@@ -232,14 +245,14 @@ class App {
             }
             const { x, y } = this.worldCoords(e);
             if (this.mode === 'editor') this.editor.onPointerMove(x, y);
-            else this.game.onPointerMove(x, y);
+            else this.game.onPointerMove(x, y, e.shiftKey);
         });
 
         window.addEventListener('pointerup', e => {
             if (e.button === 1) { this.panning = null; return; }
             const { x, y } = this.worldCoords(e);
             if (this.mode === 'editor') this.editor.onPointerUp();
-            else this.game.onPointerUp(x, y, e.button);
+            else this.game.onPointerUp(x, y, e.button, e.shiftKey);
         });
     }
 
@@ -265,10 +278,11 @@ class App {
         this.terrainRenderer.draw(ctx, this.map);
 
         if (this.mode === 'editor') {
-            for (const c of this.companies) c.draw(ctx, false);
+            for (const c of this.companies) drawUnit(ctx, c, false, cam.zoom);
+            for (const c of this.companies) drawUnitBadge(ctx, c, false, cam.zoom);
             this.editor.draw(ctx, cam.zoom);
         } else {
-            this.game.draw(ctx);
+            this.game.draw(ctx, cam.zoom);
         }
 
         requestAnimationFrame(t => this.frame(t));
