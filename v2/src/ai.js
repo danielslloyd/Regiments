@@ -12,10 +12,11 @@
 //   * Pull shaken units out before they rout, and press hard when the enemy's
 //     morale cracks.
 
-import { findPath, getReachGrid } from './pathfinding.js';
-import { elevationAt, GRID_W, GRID_H, CELL, WORLD_W, WORLD_H } from './terrain.js';
+import { getReachGrid } from './pathfinding.js';
+import { splitLine } from './formations.js';
+import { GRID_W, GRID_H, CELL, WORLD_W, WORLD_H } from './terrain.js';
 
-const FRONT_SPACING = 46;
+const FRONT_SPACING = 66;
 const ARTY_DEPTH = 60;
 
 const DIFFICULTY = {
@@ -100,10 +101,10 @@ export class AIController {
         const p1 = { x: centre.x + perpX * halfLen, y: centre.y + perpY * halfLen };
 
         // --- Infantry: form and hold the line ---
-        infantry.forEach((c, i) => {
-            const t = infantry.length === 1 ? 0.5 : i / (infantry.length - 1);
-            this.orderTo(c, p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t, facing);
-        });
+        const alongLine = -perpY * ax + perpX * ay;
+        for (const o of splitLine(infantry, [p0, p1], alongLine > 0 ? 1 : -1)) {
+            this.orderTo(o.c, o.x, o.y, facing, false, o.line);
+        }
 
         // --- Artillery: behind the centre, on the best nearby height ---
         artillery.forEach((c, i) => {
@@ -146,13 +147,13 @@ export class AIController {
         // --- Entrench the line when we mean to stand and receive ---
         if (this.cfg.dig && posture !== 'attack') {
             for (const c of infantry.concat(artillery)) {
-                if (c.state !== 'moving' && c.state !== 'routing' && atGoal(c, 46)) c.orderDigIn();
+                if ((c.state === 'idle' || c.state === 'fighting') && atGoal(c, 46)) c.orderDigIn();
             }
         }
 
         // --- Withdraw units that are close to breaking ---
         for (const c of mine) {
-            if (c.state === 'routing') continue;
+            if (c.state === 'routing' || c.disengaging) continue;
             if (c.morale < 32) {
                 this.orderTo(c, c.x - ax * 230, c.y - ay * 230, facing, true);
             }
@@ -162,35 +163,32 @@ export class AIController {
     // Issue a move toward (x, y) with the given hold facing. Avoids thrashing:
     // a unit already fighting is left to fight (unless forced), and a unit
     // already heading to roughly the same spot isn't re-pathed.
-    orderTo(c, x, y, facing, force = false) {
+    // `line` is the stretch of front to spread out along, if any.
+    orderTo(c, x, y, facing, force = false, line = null) {
         x = clampW(x); y = clampH(y);
-        c.holdFacing = facing;
 
         const goal = c.aiGoal;
         const goalMoved = !goal || Math.hypot(goal.x - x, goal.y - y) > 35;
         c.aiGoal = { x, y };
 
         // Let engaged units keep fighting unless we're pulling them out.
-        if (c.state === 'fighting' && !force) return;
-        if (c.state === 'routing') return;
+        if (c.engaged && !force) return;
+        if (c.state === 'routing' || c.disengaging) return;
 
-        // Effectively already there.
-        if (Math.hypot(c.x - x, c.y - y) < 22) {
-            c.holding = true;
-            c.holdTarget = { x, y };
-            if (c.state === 'moving' && !c.path) c.state = 'idle';
+        // Effectively already there: stay put rather than shuffle about.
+        if (!c.path && Math.hypot(c.x - x, c.y - y) < 22) {
+            if (!c.holding) {
+                c.holding = true;
+                c.holdTarget = { x: c.x, y: c.y };
+            }
+            c.holdFacing = facing;
+            if (!c.holdLine) c.holdLine = line;
             return;
         }
         // Already marching to essentially this spot.
-        if (!goalMoved && !force && (c.state === 'moving' && c.path)) return;
+        if (!goalMoved && !force && c.state === 'moving' && c.path) return;
 
-        const path = findPath(this.app.map, { x: c.x, y: c.y }, { x, y }, c.ballRadius);
-        if (path) {
-            c.setPath(path);
-            c.holding = true;
-            c.holdFacing = facing;
-            c.holdTarget = { x, y };
-        }
+        c.orderTo(this.app.map, { x, y, facing, line }, true);
     }
 }
 
